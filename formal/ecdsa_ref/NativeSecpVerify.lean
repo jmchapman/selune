@@ -130,6 +130,26 @@ def jacobianAdd (a b : Jacobian) : Jacobian := Id.run do
   let z := h * a.z % p * b.z % p
   return ⟨x, y, z⟩
 
+/-- Prototype for benchmarking a Jacobian-plus-affine addition. The second
+    input has implicit scale 1, so its scale products can be omitted. -/
+def jacobianAddAffine (a : Jacobian) (b : Point) : Jacobian := Id.run do
+  if a.z == 0 then return jacobianOfAffine b
+  let z1z1 := a.z * a.z % p
+  let u2 := b.x * z1z1 % p
+  let s2 := b.y * a.z % p * z1z1 % p
+  if a.x == u2 then
+    if a.y == s2 then return jacobianDouble a
+    else return jacobianZero
+  let h := subMod u2 a.x p
+  let r := subMod s2 a.y p
+  let hh := h * h % p
+  let hhh := hh * h % p
+  let u1hh := a.x * hh % p
+  let x := subMod (subMod (r * r % p) hhh p) (2 * u1hh % p) p
+  let y := subMod (r * subMod u1hh x p % p) (a.y * hhh % p) p
+  let z := h * a.z % p
+  return ⟨x, y, z⟩
+
 def jacobianMulLoop (k : Nat) (acc base : Jacobian) : Jacobian :=
   if hk : k = 0 then acc
   else jacobianMulLoop (k / 2)
@@ -160,6 +180,195 @@ def jacobianJointMul (a b : Nat) (q : Point) : Jacobian :=
   let g := jacobianOfAffine generator
   let qj := jacobianOfAffine q
   jacobianJointLoop a b g qj (jacobianAdd g qj)
+
+/-- Control prototype: skip the no-op addition for two zero bits, retaining
+    the ordinary Jacobian addition in every nonzero digit. -/
+def jacobianJointLoopSkipZero (a b : Nat)
+    (g q gq : Jacobian) : Jacobian :=
+  if _h : a + b = 0 then jacobianZero
+  else
+    let high := jacobianJointLoopSkipZero (a / 2) (b / 2) g q gq
+    let doubled := jacobianDouble high
+    if a % 2 == 0 && b % 2 == 0 then doubled
+    else jacobianAdd doubled (jacobianJointDigit a b g q gq)
+termination_by a + b
+decreasing_by omega
+
+def jacobianJointMulSkipZero (a b : Nat) (q : Point) : Jacobian :=
+  let g := jacobianOfAffine generator
+  let qj := jacobianOfAffine q
+  jacobianJointLoopSkipZero a b g qj (jacobianAdd g qj)
+
+/-- Experimental joint loop using mixed additions for the single-bit cases. -/
+def jacobianJointLoopMixed (a b : Nat) (g q : Point) (gq : Jacobian) : Jacobian :=
+  if _h : a + b = 0 then jacobianZero
+  else
+    let high := jacobianJointLoopMixed (a / 2) (b / 2) g q gq
+    let doubled := jacobianDouble high
+    if a % 2 == 1 then
+      if b % 2 == 1 then jacobianAdd doubled gq
+      else jacobianAddAffine doubled g
+    else if b % 2 == 1 then jacobianAddAffine doubled q
+    else doubled
+termination_by a + b
+decreasing_by omega
+
+def jacobianJointMulMixed (a b : Nat) (q : Point) : Jacobian :=
+  jacobianJointLoopMixed a b generator q
+    (jacobianAdd (jacobianOfAffine generator) (jacobianOfAffine q))
+
+/-- Experimental two-bit joint table: entry 4*i+j is i*G+j*Q. -/
+def jacobianRadix4Table (q : Point) : Array Jacobian := Id.run do
+  let g := jacobianOfAffine generator
+  let qj := jacobianOfAffine q
+  let twoG := jacobianDouble g
+  let twoQ := jacobianDouble qj
+  let gs := #[jacobianZero, g, twoG, jacobianAdd twoG g]
+  let qs := #[jacobianZero, qj, twoQ, jacobianAdd twoQ qj]
+  let mut table : Array Jacobian := #[]
+  for i in [0:4] do
+    for j in [0:4] do
+      table := table.push (jacobianAdd (gs.getD i jacobianZero)
+        (qs.getD j jacobianZero))
+  return table
+
+def jacobianJointLoopRadix4 (a b : Nat) (table : Array Jacobian) : Jacobian :=
+  if _h : a + b = 0 then jacobianZero
+  else
+    let high := jacobianJointLoopRadix4 (a / 4) (b / 4) table
+    let doubled := jacobianDouble (jacobianDouble high)
+    let digit := (a % 4) * 4 + b % 4
+    if digit == 0 then doubled
+    else jacobianAdd doubled (table.getD digit jacobianZero)
+termination_by a + b
+decreasing_by omega
+
+def jacobianJointMulRadix4 (a b : Nat) (q : Point) : Jacobian :=
+  jacobianJointLoopRadix4 a b (jacobianRadix4Table q)
+
+/-- Wider-window control experiment with 64 precomputed pairs. -/
+def jacobianRadix8Table (q : Point) : Array Jacobian := Id.run do
+  let g := jacobianOfAffine generator
+  let qj := jacobianOfAffine q
+  let mut gs : Array Jacobian := #[jacobianZero]
+  let mut qs : Array Jacobian := #[jacobianZero]
+  for i in [1:8] do
+    gs := gs.push (if i % 2 == 0 then jacobianDouble (gs.getD (i / 2) jacobianZero)
+      else jacobianAdd (gs.getD (i - 1) jacobianZero) g)
+    qs := qs.push (if i % 2 == 0 then jacobianDouble (qs.getD (i / 2) jacobianZero)
+      else jacobianAdd (qs.getD (i - 1) jacobianZero) qj)
+  let mut table : Array Jacobian := #[]
+  for i in [0:8] do
+    for j in [0:8] do
+      table := table.push (jacobianAdd (gs.getD i jacobianZero)
+        (qs.getD j jacobianZero))
+  return table
+
+def jacobianJointLoopRadix8 (a b : Nat) (table : Array Jacobian) : Jacobian :=
+  if _h : a + b = 0 then jacobianZero
+  else
+    let high := jacobianJointLoopRadix8 (a / 8) (b / 8) table
+    let doubled := jacobianDouble (jacobianDouble (jacobianDouble high))
+    let digit := (a % 8) * 8 + b % 8
+    if digit == 0 then doubled
+    else jacobianAdd doubled (table.getD digit jacobianZero)
+termination_by a + b
+decreasing_by omega
+
+def jacobianJointMulRadix8 (a b : Nat) (q : Point) : Jacobian :=
+  jacobianJointLoopRadix8 a b (jacobianRadix8Table q)
+
+/-- Benchmark-only GLV prototype. Constants match Silverfire's secp256k1
+    decomposition; this path has not yet been refined or proved. -/
+def limbs256 (l0 l1 l2 l3 : Nat) : Nat :=
+  l0 + l1 * 2 ^ 64 + l2 * 2 ^ 128 + l3 * 2 ^ 192
+
+def glvBeta : Nat := limbs256
+  0xC1396C28719501EE 0x9CF0497512F58995 0x6E64479EAC3434E9 0x7AE96A2B657C0710
+def glvLambda : Nat := limbs256
+  0xDF02967C1B23BD72 0x122E22EA20816678 0xA5261C028812645A 0x5363AD4CC05C30E0
+def glvMinusB1 : Nat := limbs256 0x6F547FA90ABFE4C3 0xE4437ED6010E8828 0 0
+def glvB2 : Nat := limbs256 0xE86C90E49284EB15 0x3086D221A7D46BCD 0 0
+def glvG1 : Nat := limbs256
+  0xE893209A45DBB031 0x3DAA8A1471E8CA7F 0xE86C90E49284EB15 0x3086D221A7D46BCD
+def glvG2 : Nat := limbs256
+  0x1571B4AE8AC47F71 0x221208AC9DF506C6 0x6F547FA90ABFE4C4 0xE4437ED6010E8828
+
+structure SignedScalar where
+  negative : Bool
+  magnitude : Nat
+
+def glvSigned (value : Nat) : SignedScalar :=
+  if value > n / 2 then ⟨true, n - value⟩ else ⟨false, value⟩
+
+def glvSplit (k : Nat) : SignedScalar × SignedScalar :=
+  let c1 := (k * glvG1 + 2 ^ 383) / 2 ^ 384
+  let c2 := (k * glvG2 + 2 ^ 383) / 2 ^ 384
+  let r2 := ((c1 * glvMinusB1 % n) + n - (c2 * glvB2 % n)) % n
+  let r1 := ((k % n) + n - (r2 * glvLambda % n)) % n
+  (glvSigned r1, glvSigned r2)
+
+def glvPhi (point : Point) : Point := ⟨glvBeta * point.x % p, point.y⟩
+
+def glvSignedPoint (point : Point) (negative : Bool) : Point :=
+  if negative then ⟨point.x, if point.y == 0 then 0 else p - point.y⟩
+  else point
+
+def glvFourTable (points : Array Point) : Array Jacobian := Id.run do
+  let mut table : Array Jacobian := #[]
+  for mask in [0:16] do
+    let mut entry := jacobianZero
+    for bit in [0:4] do
+      if (mask / (2 ^ bit)) % 2 == 1 then
+        entry := jacobianAdd entry
+          (jacobianOfAffine (points.getD bit generator))
+    table := table.push entry
+  return table
+
+def jacobianGlvFourLoop (a b c d : Nat) (table : Array Jacobian) : Jacobian :=
+  if _h : a + b + c + d = 0 then jacobianZero
+  else
+    let high := jacobianGlvFourLoop (a / 2) (b / 2) (c / 2) (d / 2) table
+    let doubled := jacobianDouble high
+    let digit := a % 2 + 2 * (b % 2) + 4 * (c % 2) + 8 * (d % 2)
+    if digit == 0 then doubled
+    else jacobianAdd doubled (table.getD digit jacobianZero)
+termination_by a + b + c + d
+decreasing_by omega
+
+def jacobianJointMulGlv (a b : Nat) (q : Point) : Jacobian :=
+  let (g1, g2) := glvSplit a
+  let (q1, q2) := glvSplit b
+  let points := #[
+    glvSignedPoint generator g1.negative,
+    glvSignedPoint (glvPhi generator) g2.negative,
+    glvSignedPoint q q1.negative,
+    glvSignedPoint (glvPhi q) q2.negative,
+  ]
+  jacobianGlvFourLoop g1.magnitude g2.magnitude q1.magnitude q2.magnitude
+    (glvFourTable points)
+
+def jacobianSamePoint (a b : Jacobian) : Bool :=
+  if a.z == 0 || b.z == 0 then a.z == 0 && b.z == 0
+  else
+    let az2 := a.z * a.z % p
+    let bz2 := b.z * b.z % p
+    let az3 := az2 * a.z % p
+    let bz3 := bz2 * b.z % p
+    a.x * bz2 % p == b.x * az2 % p &&
+      a.y * bz3 % p == b.y * az3 % p
+
+def glvSplitCheck (k : Nat) : Bool :=
+  let (s1, s2) := glvSplit k
+  let r1 := if s1.negative then (n - s1.magnitude) % n else s1.magnitude % n
+  let r2 := if s2.negative then (n - s2.magnitude) % n else s2.magnitude % n
+  s1.magnitude < 2 ^ 128 && s2.magnitude < 2 ^ 128 &&
+    (r1 + r2 * glvLambda) % n == k % n
+
+def glvPairCheck (a b : Nat) (q : Point) : Bool :=
+  glvSplitCheck a && glvSplitCheck b &&
+    jacobianSamePoint (jacobianJointMulGlv a b q)
+      (jacobianJointMul a b q)
 
 def jacobianAffineX? (point : Jacobian) : Option Nat :=
   if point.z == 0 then none
@@ -198,6 +407,51 @@ def verifyJointJacobian (q : Point) (z : Nat) : Bool := Id.run do
   | none => return false
   | some x => return x % n == sigR
 
+def verifyJointSkipZero (q : Point) (z : Nat) : Bool := Id.run do
+  if sigR == 0 || sigR ≥ n || sigS == 0 || sigS ≥ n || sigS > n / 2 then return false
+  let w := inverse sigS n
+  let u₁ := z * w % n
+  let u₂ := sigR * w % n
+  match jacobianAffineX? (jacobianJointMulSkipZero u₁ u₂ q) with
+  | none => return false
+  | some x => return x % n == sigR
+
+def verifyJointMixed (q : Point) (z : Nat) : Bool := Id.run do
+  if sigR == 0 || sigR ≥ n || sigS == 0 || sigS ≥ n || sigS > n / 2 then return false
+  let w := inverse sigS n
+  let u₁ := z * w % n
+  let u₂ := sigR * w % n
+  match jacobianAffineX? (jacobianJointMulMixed u₁ u₂ q) with
+  | none => return false
+  | some x => return x % n == sigR
+
+def verifyJointRadix4 (q : Point) (z : Nat) : Bool := Id.run do
+  if sigR == 0 || sigR ≥ n || sigS == 0 || sigS ≥ n || sigS > n / 2 then return false
+  let w := inverse sigS n
+  let u₁ := z * w % n
+  let u₂ := sigR * w % n
+  match jacobianAffineX? (jacobianJointMulRadix4 u₁ u₂ q) with
+  | none => return false
+  | some x => return x % n == sigR
+
+def verifyJointRadix8 (q : Point) (z : Nat) : Bool := Id.run do
+  if sigR == 0 || sigR ≥ n || sigS == 0 || sigS ≥ n || sigS > n / 2 then return false
+  let w := inverse sigS n
+  let u₁ := z * w % n
+  let u₂ := sigR * w % n
+  match jacobianAffineX? (jacobianJointMulRadix8 u₁ u₂ q) with
+  | none => return false
+  | some x => return x % n == sigR
+
+def verifyJointGlv (q : Point) (z : Nat) : Bool := Id.run do
+  if sigR == 0 || sigR ≥ n || sigS == 0 || sigS ≥ n || sigS > n / 2 then return false
+  let w := inverse sigS n
+  let u₁ := z * w % n
+  let u₂ := sigR * w % n
+  match jacobianAffineX? (jacobianJointMulGlv u₁ u₂ q) with
+  | none => return false
+  | some x => return x % n == sigR
+
 end NativeSecpVerify
 
 def main : IO Unit := do
@@ -206,13 +460,45 @@ def main : IO Unit := do
   let count := ((← IO.getEnv "ECDSA_VERIFY_COUNT").getD "1").toNat!
   let tampered := (← IO.getEnv "ECDSA_VERIFY_TAMPERED") == some "1"
   let impl ← IO.getEnv "ECDSA_VERIFY_IMPL"
+  if impl == some "glv_check" then
+    let scalars : Array Nat := #[0, 1, 2, 3, 7, 13, 19, 127,
+      2 ^ 64 + 17, 2 ^ 127 + 3, NativeSecpVerify.n / 2,
+      NativeSecpVerify.n - 1, NativeSecpVerify.digest % NativeSecpVerify.n,
+      NativeSecpVerify.sigR, NativeSecpVerify.sigS]
+    let mut passed := 0
+    for i in [0:scalars.size] do
+      let a := scalars.getD i 0
+      let b := scalars.getD ((i * 7 + 3) % scalars.size) 0
+      if NativeSecpVerify.glvPairCheck a b q then
+        passed := passed + 1
+    let mut seed := NativeSecpVerify.digest
+    for _ in [0:100] do
+      seed := (seed * 6364136223846793005 + 1442695040888963407) %
+        NativeSecpVerify.n
+      let a := seed
+      seed := (seed * 6364136223846793005 + 1442695040888963407) %
+        NativeSecpVerify.n
+      if NativeSecpVerify.glvPairCheck a seed q then
+        passed := passed + 1
+    IO.println passed
+    return
   let projective := impl == some "jacobian"
   let joint := impl == some "joint"
+  let mixed := impl == some "mixed"
+  let skipZero := impl == some "skip_zero"
+  let radix4 := impl == some "radix4"
+  let radix8 := impl == some "radix8"
+  let glv := impl == some "glv"
   let euclid := impl == some "euclid"
   let z := if tampered then NativeSecpVerify.digest + 1 else NativeSecpVerify.digest
   let mut valid := 0
   for _ in [0:count] do
-    let ok := if joint then NativeSecpVerify.verifyJointJacobian q z
+    let ok := if glv then NativeSecpVerify.verifyJointGlv q z
+      else if radix8 then NativeSecpVerify.verifyJointRadix8 q z
+      else if radix4 then NativeSecpVerify.verifyJointRadix4 q z
+      else if mixed then NativeSecpVerify.verifyJointMixed q z
+      else if skipZero then NativeSecpVerify.verifyJointSkipZero q z
+      else if joint then NativeSecpVerify.verifyJointJacobian q z
       else if projective then NativeSecpVerify.verifyJacobian q z
       else if euclid then
         NativeSecpVerify.verifyWith NativeSecpVerify.inverseEuclid q z
