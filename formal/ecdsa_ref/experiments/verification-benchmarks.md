@@ -39,12 +39,43 @@ checked the split identity and 128-bit bounds for 15 boundary/pinned scalar
 pairs and 100 deterministic varied pairs. This is useful screening, not a
 proof for all inputs.
 
+## Varied public keys and digests
+
+`ECDSA_VERIFY_CORPUS=1` cycles through the pinned public key, `G`, `2G`,
+`3G`, `7G`, and `13G`, with a deterministic changing digest. Keys are built
+outside the timed verification loop. `ECDSA_VERIFY_IMPL=corpus_check`
+compared `radix4` and `glv` acceptance against `joint` on 120 cases, and
+also compared GLV's resulting point and scalar-split bounds against the
+joint path on every case: 120/120 matched. This remains differential
+screening, not a general proof.
+
+In a matched 200-verification run with three warmups and 25 process runs:
+
+| Varied-input path | Mean wall time | Change from `joint` |
+| --- | ---: | ---: |
+| Proved binary `joint` baseline | 314.7 ms | — |
+| Two-bit joint window (`radix4`) | 257.8 ms | 18.1% less |
+| Four-way GLV prototype (`glv`) | 194.6 ms | 38.2% less |
+
+The experimental `profile_glv` mode timed stages of 1,000 varied
+verifications. In two runs, the point multiplication stage accounted for
+about 98% of measured stage time (926–944 million nanoseconds), and final
+projective-to-affine conversion for about 1.4% (13 million nanoseconds).
+The fixed signature makes the scalar inverse loop-invariant, so this stage
+timing is a lead for investigating point arithmetic, not a general cost
+profile for arbitrary signatures. Clock calls and compiler optimization also
+make the stage totals unsuitable for exact comparison with `hyperfine` wall
+times.
+
 ## Reproduce
 
 Build `secp256k1-verify-ref` with `lake build` in `formal/ecdsa_ref` inside
 that directory's flake. Select `joint`, `mixed`, `skip_zero`, `radix4`,
 `radix8`, or `glv` with `ECDSA_VERIFY_IMPL`; set `ECDSA_VERIFY_COUNT` to the
 batch size. For a tampered-digest control, set `ECDSA_VERIFY_TAMPERED=1`.
+Set `ECDSA_VERIFY_CORPUS=1` to use the varied-input corpus. Run
+`ECDSA_VERIFY_IMPL=corpus_check` for its 120-case differential check and
+`ECDSA_VERIFY_IMPL=profile_glv ECDSA_VERIFY_COUNT=1000` for stage timing.
 Use the same `hyperfine --warmup 3 --runs 25` invocation for every path in a
 comparison.
 

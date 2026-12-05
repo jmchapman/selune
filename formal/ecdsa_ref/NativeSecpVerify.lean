@@ -376,6 +376,13 @@ def jacobianAffineX? (point : Jacobian) : Option Nat :=
     let iz := inverse point.z p
     some (point.x * iz % p * iz % p)
 
+def jacobianAffinePoint? (point : Jacobian) : Option Point :=
+  if point.z == 0 then none
+  else
+    let iz := inverse point.z p
+    let iz2 := iz * iz % p
+    some ⟨point.x * iz2 % p, point.y * iz2 % p * iz % p⟩
+
 def verifyWith (invFn : Nat → Nat → Nat) (q : Point) (z : Nat) : Bool := Id.run do
   if q.x ≥ p || q.y ≥ p || q.y * q.y % p != (q.x * q.x % p * q.x + 7) % p then
     return false
@@ -459,6 +466,7 @@ def main : IO Unit := do
     | throw (IO.userError "invalid pinned public key")
   let count := ((← IO.getEnv "ECDSA_VERIFY_COUNT").getD "1").toNat!
   let tampered := (← IO.getEnv "ECDSA_VERIFY_TAMPERED") == some "1"
+  let corpus := (← IO.getEnv "ECDSA_VERIFY_CORPUS") == some "1"
   let impl ← IO.getEnv "ECDSA_VERIFY_IMPL"
   if impl == some "glv_check" then
     let scalars : Array Nat := #[0, 1, 2, 3, 7, 13, 19, 127,
@@ -482,6 +490,55 @@ def main : IO Unit := do
         passed := passed + 1
     IO.println passed
     return
+  let mut corpusKeys := #[q, NativeSecpVerify.generator]
+  if corpus || impl == some "corpus_check" then
+    for scalar in #[2, 3, 7, 13] do
+      let some key := NativeSecpVerify.jacobianAffinePoint?
+        (NativeSecpVerify.jacobianMul scalar NativeSecpVerify.generator)
+        | throw (IO.userError "invalid corpus public key")
+      corpusKeys := corpusKeys.push key
+  if impl == some "corpus_check" then
+    let mut passed := 0
+    for i in [0:120] do
+      let key := corpusKeys.getD (i % corpusKeys.size) q
+      let z := (NativeSecpVerify.digest + i * 0x9E3779B97F4A7C15) % NativeSecpVerify.n
+      let baseline := NativeSecpVerify.verifyJointJacobian key z
+      let same := NativeSecpVerify.verifyJointRadix4 key z == baseline &&
+        NativeSecpVerify.verifyJointGlv key z == baseline
+      let w := NativeSecpVerify.inverse NativeSecpVerify.sigS NativeSecpVerify.n
+      let pointSame := NativeSecpVerify.glvPairCheck
+        (z * w % NativeSecpVerify.n)
+        (NativeSecpVerify.sigR * w % NativeSecpVerify.n) key
+      if same && pointSame then passed := passed + 1
+    IO.println passed
+    return
+  if impl == some "profile_glv" then
+    let mut inverseNs := 0
+    let mut scalarsNs := 0
+    let mut multiplyNs := 0
+    let mut finalNs := 0
+    let mut valid := 0
+    for i in [0:count] do
+      let key := corpusKeys.getD (i % corpusKeys.size) q
+      let z := (NativeSecpVerify.digest + i * 0x9E3779B97F4A7C15) % NativeSecpVerify.n
+      let t0 ← IO.monoNanosNow
+      let w := NativeSecpVerify.inverse NativeSecpVerify.sigS NativeSecpVerify.n
+      let t1 ← IO.monoNanosNow
+      let u₁ := z * w % NativeSecpVerify.n
+      let u₂ := NativeSecpVerify.sigR * w % NativeSecpVerify.n
+      let t2 ← IO.monoNanosNow
+      let result := NativeSecpVerify.jacobianJointMulGlv u₁ u₂ key
+      let t3 ← IO.monoNanosNow
+      let x := NativeSecpVerify.jacobianAffineX? result
+      let t4 ← IO.monoNanosNow
+      if x.map (· % NativeSecpVerify.n == NativeSecpVerify.sigR) == some true then
+        valid := valid + 1
+      inverseNs := inverseNs + (t1 - t0)
+      scalarsNs := scalarsNs + (t2 - t1)
+      multiplyNs := multiplyNs + (t3 - t2)
+      finalNs := finalNs + (t4 - t3)
+    IO.println s!"valid={valid} inverse_ns={inverseNs} scalars_ns={scalarsNs} multiply_ns={multiplyNs} final_ns={finalNs}"
+    return
   let projective := impl == some "jacobian"
   let joint := impl == some "joint"
   let mixed := impl == some "mixed"
@@ -492,16 +549,19 @@ def main : IO Unit := do
   let euclid := impl == some "euclid"
   let z := if tampered then NativeSecpVerify.digest + 1 else NativeSecpVerify.digest
   let mut valid := 0
-  for _ in [0:count] do
-    let ok := if glv then NativeSecpVerify.verifyJointGlv q z
-      else if radix8 then NativeSecpVerify.verifyJointRadix8 q z
-      else if radix4 then NativeSecpVerify.verifyJointRadix4 q z
-      else if mixed then NativeSecpVerify.verifyJointMixed q z
-      else if skipZero then NativeSecpVerify.verifyJointSkipZero q z
-      else if joint then NativeSecpVerify.verifyJointJacobian q z
-      else if projective then NativeSecpVerify.verifyJacobian q z
+  for i in [0:count] do
+    let key := if corpus then corpusKeys.getD (i % corpusKeys.size) q else q
+    let inputZ := if corpus then
+      (z + i * 0x9E3779B97F4A7C15) % NativeSecpVerify.n else z
+    let ok := if glv then NativeSecpVerify.verifyJointGlv key inputZ
+      else if radix8 then NativeSecpVerify.verifyJointRadix8 key inputZ
+      else if radix4 then NativeSecpVerify.verifyJointRadix4 key inputZ
+      else if mixed then NativeSecpVerify.verifyJointMixed key inputZ
+      else if skipZero then NativeSecpVerify.verifyJointSkipZero key inputZ
+      else if joint then NativeSecpVerify.verifyJointJacobian key inputZ
+      else if projective then NativeSecpVerify.verifyJacobian key inputZ
       else if euclid then
-        NativeSecpVerify.verifyWith NativeSecpVerify.inverseEuclid q z
-      else NativeSecpVerify.verify q z
+        NativeSecpVerify.verifyWith NativeSecpVerify.inverseEuclid key inputZ
+      else NativeSecpVerify.verify key inputZ
     if ok then valid := valid + 1
   IO.println valid
