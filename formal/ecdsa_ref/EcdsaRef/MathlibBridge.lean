@@ -4,6 +4,7 @@ public import EcdsaRef.Jacobian
 public import EcdsaRef.NativeBridge
 public import EcdsaRef.Primality
 public import EcdsaRef.InverseBridge
+public import EcdsaRef.ProjectiveX
 public import Mathlib.AlgebraicGeometry.EllipticCurve.Affine.Point
 public import Mathlib.AlgebraicGeometry.EllipticCurve.Jacobian.Point
 public import Mathlib.Algebra.Field.ZMod
@@ -1003,6 +1004,97 @@ theorem pointXCheck_native
     rw [h]
     simp [hval]
 
+private theorem projective_candidate_iff
+    (a : NativeSecpVerify.Jacobian) (candidate : Nat)
+    (hx : a.x < p) :
+    a.x = candidate * (a.z * a.z % p) % p ↔
+      (a.x : ZMod p) = (candidate : ZMod p) * (a.z : ZMod p) ^ 2 := by
+  have hcast :
+      (((candidate * (a.z * a.z % p) % p : Nat) : ZMod p)) =
+        (candidate : ZMod p) * (a.z : ZMod p) ^ 2 := by
+    simp [pow_two]
+  constructor
+  · intro h
+    rw [h]
+    exact hcast
+  · intro h
+    have hv := congrArg ZMod.val (h.trans hcast.symm)
+    simpa only [ZMod.val_cast_of_lt hx, ZMod.val_natCast, Nat.mod_mod] using hv
+
+private theorem affine_x_val_eq_candidate_iff
+    (a : NativeSecpVerify.Jacobian) (candidate : Nat)
+    (ha : curveValid a) (hz : a.z ≠ 0) (hc : candidate < p) :
+    (((a.x : ZMod p) / (a.z : ZMod p) ^ 2).val = candidate) ↔
+      a.x = candidate * (a.z * a.z % p) % p := by
+  have hzF := cast_z_ne_zero_of_curveValid a ha hz
+  have hx := ha.1.1
+  constructor
+  · intro h
+    have heq : (a.x : ZMod p) / (a.z : ZMod p) ^ 2 =
+        (candidate : ZMod p) := by
+      apply ZMod.val_injective
+      simpa [ZMod.val_cast_of_lt hc] using h
+    exact (projective_candidate_iff a candidate hx).mpr
+      ((EcdsaRef.ProjectiveX.affine_x_eq_iff_projective_x
+        (a.x : ZMod p) (a.z : ZMod p) (candidate : ZMod p) hzF).mp heq)
+  · intro h
+    have heq : (a.x : ZMod p) / (a.z : ZMod p) ^ 2 =
+        (candidate : ZMod p) :=
+      (EcdsaRef.ProjectiveX.affine_x_eq_iff_projective_x
+        (a.x : ZMod p) (a.z : ZMod p) (candidate : ZMod p) hzF).mpr
+        ((projective_candidate_iff a candidate hx).mp h)
+    exact heq ▸ ZMod.val_cast_of_lt hc
+
+/-- The executable two-candidate test has exactly the same acceptance result
+    as normalizing x and reducing it modulo the signature order. -/
+theorem jacobianProjectiveRCheck_eq_affine_check
+    (a : NativeSecpVerify.Jacobian) (ha : curveValid a) :
+    jacobianProjectiveRCheck a =
+      (match jacobianAffineX? a with
+      | none => false
+      | some x => x % n == sigR) := by
+  by_cases hz : a.z = 0
+  · simp [jacobianProjectiveRCheck, jacobianAffineX?, hz]
+  · let x : ZMod p := (a.x : ZMod p) / (a.z : ZMod p) ^ 2
+    have hxlt : x.val < p := x.val_lt
+    have hr : sigR < n := by decide
+    have hrp : sigR < p := by decide
+    have hsplit := EcdsaRef.ProjectiveX.x_mod_n_eq_iff_two_candidates
+      x.val sigR hxlt hr
+    change x.val % n = sigR ↔
+      x.val = sigR ∨ sigR + n < p ∧ x.val = sigR + n at hsplit
+    have hiff :
+        x.val % n = sigR ↔
+          a.x = sigR * (a.z * a.z % p) % p ∨
+          (sigR + n < p ∧
+            a.x = (sigR + n) * (a.z * a.z % p) % p) := by
+      rw [hsplit]
+      constructor
+      · rintro (h | ⟨hbound, h⟩)
+        · exact Or.inl ((affine_x_val_eq_candidate_iff a sigR ha hz hrp).mp h)
+        · exact Or.inr ⟨hbound,
+            (affine_x_val_eq_candidate_iff a (sigR + n) ha hz hbound).mp h⟩
+      · rintro (h | ⟨hbound, h⟩)
+        · exact Or.inl ((affine_x_val_eq_candidate_iff a sigR ha hz hrp).mpr h)
+        · exact Or.inr ⟨hbound,
+            (affine_x_val_eq_candidate_iff a (sigR + n) ha hz hbound).mpr h⟩
+    have hcheck : jacobianProjectiveRCheck a = decide (x.val % n = sigR) := by
+      apply Bool.eq_iff_iff.mpr
+      simpa [jacobianProjectiveRCheck, hz] using hiff.symm
+    cases hnorm : jacobianAffineX? a with
+    | none =>
+        have h := jacobianAffineX?_correct a ha
+        simp [hnorm, hz] at h
+    | some y =>
+        have hcast : (y : ZMod p) = x := by
+          simpa [hnorm, hz, x] using jacobianAffineX?_correct a ha
+        have hylt := jacobianAffineX?_bounded a y hnorm
+        have hval : y = x.val := by
+          rw [← hcast, ZMod.val_cast_of_lt hylt]
+        simp only [hcheck, hval]
+        apply Bool.eq_iff_iff.mpr
+        simp
+
 /-- ECDSA verification point computed in the Mathlib curve group. The
     signature constants are those of the executable frozen vector. -/
 noncomputable def mathematicalVerificationPoint (q : NativeSecpVerify.Point) (z : Nat) :
@@ -1077,6 +1169,40 @@ theorem verifyJointJacobian_eq_verifyJacobian
     verifyJointJacobian q z = verifyJacobian q z := by
   exact (verifyJointJacobian_eq_mathematical q z hx hy hcurve).trans
     (verifyJacobian_eq_mathematical q z hx hy hcurve).symm
+
+/-- The inversion-free executable verifier equals the same Mathlib ECDSA
+    point check as the original joint verifier. -/
+theorem verifyJointProjective_eq_mathematical
+    (q : NativeSecpVerify.Point) (z : Nat)
+    (hx : q.x < p) (hy : q.y < p)
+    (hcurve : (q.y : ZMod p) ^ 2 = (q.x : ZMod p) ^ 3 + 7) :
+    verifyJointProjective q z =
+      pointXCheck (mathematicalVerificationPoint q z) := by
+  have hguard : (sigR == 0 || sigR ≥ n || sigS == 0 || sigS ≥ n ||
+    sigS > n / 2) = false := by decide
+  unfold verifyJointProjective verifyJointWith
+  simp only [hguard, Bool.false_eq_true, ↓reduceIte]
+  let a := jacobianJointMul
+    (z * inverse sigS n % n) (sigR * inverse sigS n % n) q
+  have ha : curveValid a := jointMul_curveValid _ _ q hx hy hcurve
+  have hpoint : nativePoint a = mathematicalVerificationPoint q z := by
+    unfold mathematicalVerificationPoint
+    rw [← verifier_u₁_eq z, ← verifier_u₂_eq]
+    exact nativePoint_jointMul
+      (z * inverse sigS n % n) (sigR * inverse sigS n % n)
+      q hx hy hcurve
+  exact (jacobianProjectiveRCheck_eq_affine_check a ha).trans
+    ((pointXCheck_native a ha).symm.trans (congrArg pointXCheck hpoint))
+
+/-- Removing the final field inversion preserves the executable verifier
+    result on every bounded, on-curve public key and digest. -/
+theorem verifyJointProjective_eq_verifyJointJacobian
+    (q : NativeSecpVerify.Point) (z : Nat)
+    (hx : q.x < p) (hy : q.y < p)
+    (hcurve : (q.y : ZMod p) ^ 2 = (q.x : ZMod p) ^ 3 + 7) :
+    verifyJointProjective q z = verifyJointJacobian q z := by
+  exact (verifyJointProjective_eq_mathematical q z hx hy hcurve).trans
+    (verifyJointJacobian_eq_mathematical q z hx hy hcurve).symm
 
 end Secp
 

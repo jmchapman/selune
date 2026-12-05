@@ -49,9 +49,9 @@ i5-13400T, 10-verification batch wall medians were 387 ms for native Lean
 25 samples. Their big-integer libraries and exact modular reductions differ,
 so this is a close algorithmic comparison, not an isolated language cost.
 
-`bench-secp256k1-core-verify.sh` checks the three Lean verifier paths and both
-MoonBit implementations, then times only the Lean affine, Jacobian, and joint
-scalar paths.
+`bench-secp256k1-core-verify.sh` checks the four Lean verifier paths and both
+MoonBit implementations, then times only the Lean affine, Jacobian, joint
+scalar, and joint-plus-projective-check paths.
 The Jacobian path avoids field inversion during point multiplication. An
 20-verification run measured Lean affine with Fermat inversions at
 1,644 ms (p95 1,710 ms) and Lean Jacobian at 57.0 ms (p95 61.3 ms), across
@@ -84,6 +84,13 @@ accumulator doublings and precomputing `G + Q`. A separate matched 25-run
 comparison of 20 pinned verifications measured 55.2 ms for the two-loop Lean
 Jacobian path and 35.8 ms for the joint loop (1.54× faster). These are local
 process-level timings, not a claim about Silverfire's production speed.
+
+The inversion-free projective `r` check compares the Jacobian `X` coordinate
+against the two possible affine x-coordinate representatives multiplied by
+`Z²`. A matched 25-run comparison of 200 pinned verifications measured
+308.5 ms for the joint loop with affine normalization and 306.6 ms with the
+projective check. The 0.6% difference is small relative to run-to-run noise;
+this benchmark does not establish a meaningful end-to-end speedup.
 
 `EcdsaRef/Jacobian.lean` proves that the generic-field Jacobian doubling and
 distinct-x addition formulas normalize to the affine tangent and secant
@@ -118,6 +125,11 @@ bounded, on-curve public key and the reference's fixed signature constants.
 `MathlibBridge.verifyJointJacobian_eq_mathematical` proves the same result for
 the executable joint loop; `verifyJointJacobian_eq_verifyJacobian` proves the
 two Lean verifier paths agree for all bounded, on-curve public keys and digests.
+`jacobianProjectiveRCheck_eq_affine_check` proves the two-candidate native check
+equals the affine x-coordinate check on valid Jacobian points.
+`verifyJointProjective_eq_mathematical` and
+`verifyJointProjective_eq_verifyJointJacobian` connect the complete optimized
+verifier back to the same Mathlib check and the previous executable path.
 This is a **correctness refinement of the Lean reference**. It does not yet
 prove equivalence to Silverfire's MoonBit implementation, SEC1/DER parsing,
 signing, or the full public verification profile.
@@ -182,10 +194,9 @@ noncanonical encodings, and `x >= n` crossings. The current native comparison
 covers only a pinned valid vector and one modified digest; signing and full
 profile behavior remain open.
 
-The joint scalar loop is now an executable, proved refinement. A next Lean
-optimization is to use the proved two-candidate projective
-`r` check in `ProjectiveX.lean` to avoid the final field inversion, then prove
-that it accepts exactly the same x-coordinate values. Specialized field limbs,
+The joint scalar loop and projective `r` check are executable, proved
+refinements. The latter removes an inversion but has no clear whole-verifier
+speedup on this benchmark. Specialized field limbs,
 fixed-base tables, and GLV are later refinement rungs with substantially more
 representation and table-proof work. Benchmark each rung on the same pinned
 core workload before attributing a speedup.

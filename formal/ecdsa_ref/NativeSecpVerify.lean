@@ -167,6 +167,15 @@ def jacobianAffineX? (point : Jacobian) : Option Nat :=
     let iz := inverse point.z p
     some (point.x * iz % p * iz % p)
 
+/-- Check the possible affine x-coordinates directly in Jacobian form.
+    Since p < 2*n, x mod n = r means x is r or r+n. -/
+def jacobianProjectiveRCheck (point : Jacobian) : Bool :=
+  if point.z == 0 then false
+  else
+    let z2 := point.z * point.z % p
+    point.x == sigR * z2 % p ||
+      (sigR + n < p && point.x == (sigR + n) * z2 % p)
+
 def verifyWith (invFn : Nat → Nat → Nat) (q : Point) (z : Nat) : Bool := Id.run do
   if q.x ≥ p || q.y ≥ p || q.y * q.y % p != (q.x * q.x % p * q.x + 7) % p then
     return false
@@ -189,6 +198,14 @@ def verifyJacobian (q : Point) (z : Nat) : Bool := Id.run do
   | none => return false
   | some x => return x % n == sigR
 
+def verifyJointWith (check : Jacobian → Bool) (q : Point) (z : Nat) : Bool :=
+  if sigR == 0 || sigR ≥ n || sigS == 0 || sigS ≥ n || sigS > n / 2 then false
+  else
+    let w := inverse sigS n
+    let u₁ := z * w % n
+    let u₂ := sigR * w % n
+    check (jacobianJointMul u₁ u₂ q)
+
 def verifyJointJacobian (q : Point) (z : Nat) : Bool := Id.run do
   if sigR == 0 || sigR ≥ n || sigS == 0 || sigS ≥ n || sigS > n / 2 then return false
   let w := inverse sigS n
@@ -197,6 +214,9 @@ def verifyJointJacobian (q : Point) (z : Nat) : Bool := Id.run do
   match jacobianAffineX? (jacobianJointMul u₁ u₂ q) with
   | none => return false
   | some x => return x % n == sigR
+
+def verifyJointProjective (q : Point) (z : Nat) : Bool :=
+  verifyJointWith jacobianProjectiveRCheck q z
 
 end NativeSecpVerify
 
@@ -208,11 +228,13 @@ def main : IO Unit := do
   let impl ← IO.getEnv "ECDSA_VERIFY_IMPL"
   let projective := impl == some "jacobian"
   let joint := impl == some "joint"
+  let jointProjective := impl == some "joint_projective"
   let euclid := impl == some "euclid"
   let z := if tampered then NativeSecpVerify.digest + 1 else NativeSecpVerify.digest
   let mut valid := 0
   for _ in [0:count] do
-    let ok := if joint then NativeSecpVerify.verifyJointJacobian q z
+    let ok := if jointProjective then NativeSecpVerify.verifyJointProjective q z
+      else if joint then NativeSecpVerify.verifyJointJacobian q z
       else if projective then NativeSecpVerify.verifyJacobian q z
       else if euclid then
         NativeSecpVerify.verifyWith NativeSecpVerify.inverseEuclid q z
