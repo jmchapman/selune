@@ -1,6 +1,6 @@
 name = "selune-ecdsa-ref"
 version = "0.1.0"
-defaultTargets = ["EcdsaRef", "EcdsaRef.ScalarCrossing", "EcdsaRef.ProjectiveX", "EcdsaRef.Jacobian", "EcdsaRef.MathlibBridge", "EcdsaRef.NativeBridge", "EcdsaRef.DoubleAndAdd", "EcdsaRef.ToyOracle", "EcdsaRef.Toy79Oracle", "EcdsaRef.GLV"]
+defaultTargets = ["EcdsaRef", "EcdsaRef.ScalarCrossing", "EcdsaRef.ProjectiveX", "EcdsaRef.Jacobian", "EcdsaRef.MathlibBridge", "EcdsaRef.NativeBridge", "EcdsaRef.DoubleAndAdd", "EcdsaRef.ToyOracle", "EcdsaRef.Toy79Oracle", "EcdsaRef.GLV", "EcdsaRef.GLVSplit"]
 
 [[require]]
 name = "mathlib"
@@ -25,6 +25,9 @@ name = "EcdsaRef.MathlibBridge"
 
 [[lean_lib]]
 name = "EcdsaRef.GLV"
+
+[[lean_lib]]
+name = "EcdsaRef.GLVSplit"
 
 [[lean_lib]]
 name = "EcdsaRef.NativeBridge"
