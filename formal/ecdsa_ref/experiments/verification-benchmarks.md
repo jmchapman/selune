@@ -46,8 +46,17 @@ proof for all inputs.
 outside the timed verification loop. `ECDSA_VERIFY_IMPL=corpus_check`
 compared `radix4` and `glv` acceptance against `joint` on 120 cases, and
 also compared GLV's resulting point and scalar-split bounds against the
-joint path on every case: 120/120 matched. This remains differential
+joint path on every case: 120/120 matched. A configurable 1,200-case run
+also matched 1,200/1,200. This remains differential
 screening, not a general proof.
+
+With one warmup and five timed runs on the same machine, direct checking of
+the existing `EcdsaRef/NativeBridge.lean` source via `lake env lean` averaged
+2.396 s. The native `corpus_check` executable averaged 0.737 s for 120
+cases and 7.293 s for 1,200 cases. This is a measured runtime comparison,
+not a comparison of equivalent guarantees: `NativeBridge.lean` checks its
+existing Jacobian refinement theorems, while the differential check samples
+unproved GLV and windowed paths. The time to *write* a proof is not included.
 
 In a matched 200-verification run with three warmups and 25 process runs:
 
@@ -74,7 +83,8 @@ that directory's flake. Select `joint`, `mixed`, `skip_zero`, `radix4`,
 `radix8`, or `glv` with `ECDSA_VERIFY_IMPL`; set `ECDSA_VERIFY_COUNT` to the
 batch size. For a tampered-digest control, set `ECDSA_VERIFY_TAMPERED=1`.
 Set `ECDSA_VERIFY_CORPUS=1` to use the varied-input corpus. Run
-`ECDSA_VERIFY_IMPL=corpus_check` for its 120-case differential check and
+`ECDSA_VERIFY_IMPL=corpus_check` for its 120-case differential check, set
+`ECDSA_VERIFY_CHECK_COUNT` to change that count, and use
 `ECDSA_VERIFY_IMPL=profile_glv ECDSA_VERIFY_COUNT=1000` for stage timing.
 Use the same `hyperfine --warmup 3 --runs 25` invocation for every path in a
 comparison.

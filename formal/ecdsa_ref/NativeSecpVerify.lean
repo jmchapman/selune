@@ -498,8 +498,9 @@ def main : IO Unit := do
         | throw (IO.userError "invalid corpus public key")
       corpusKeys := corpusKeys.push key
   if impl == some "corpus_check" then
+    let checkCount := ((← IO.getEnv "ECDSA_VERIFY_CHECK_COUNT").getD "120").toNat!
     let mut passed := 0
-    for i in [0:120] do
+    for i in [0:checkCount] do
       let key := corpusKeys.getD (i % corpusKeys.size) q
       let z := (NativeSecpVerify.digest + i * 0x9E3779B97F4A7C15) % NativeSecpVerify.n
       let baseline := NativeSecpVerify.verifyJointJacobian key z
