@@ -51,6 +51,9 @@ name = "EcdsaRef.GLVVerifier"
 name = "NativeSecpVerify"
 
 [[lean_lib]]
+name = "FixedField"
+
+[[lean_lib]]
 name = "EcdsaRef.ToyOracle"
 
 [[lean_lib]]
@@ -70,3 +73,7 @@ root = "NativeCrossingBench"
 [[lean_exe]]
 name = "secp256k1-verify-ref"
 root = "NativeSecpVerify"
+
+[[lean_exe]]
+name = "fixed-field-experiment"
+root = "FixedFieldExperiment"
