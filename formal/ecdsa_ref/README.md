@@ -147,6 +147,19 @@ two Lean verifier paths agree for all bounded, on-curve public keys and digests.
 `GLVVerifier.verifyJointGlv_eq_mathematical` proves exact GLV acceptance under
 its explicit key premises. `verifyJointGlv_eq_verifyJointJacobian_of_generated`
 proves agreement for generated public keys.
+`AlgebraicECDSA.lean` adds the missing algebraic correctness rung on Mathlib's
+secp256k1 point group. It imports and directly specializes Charles's abstract
+`ecdsa_sign_verify_correct` theorem from `spec/ecdsa_algebra_proofs.lean` to
+Mathlib's `ZMod n`, then maps its conclusion to the curve through the proved
+`n • G = 0` fact and scalar-to-curve homomorphism. It proves the x-coordinate
+acceptance condition. It now also defines executable joint Jacobian and GLV
+verifier cores for arbitrary `(r,s)` and proves their exact Mathlib point-check
+refinements for in-range low-S signatures and valid public keys. Composing
+those results with Charles's theorem proves acceptance for signatures
+satisfying the signing equation. Both generic cores specialize definitionally
+to the existing frozen-vector verifiers. A general executable signer, public
+key decoding/validation refinement, and unforgeability proof remain future
+work.
 This is a **correctness refinement of the Lean reference**. It does not yet
 prove equivalence to Silverfire's MoonBit implementation, SEC1/DER parsing,
 signing, or the full public verification profile.

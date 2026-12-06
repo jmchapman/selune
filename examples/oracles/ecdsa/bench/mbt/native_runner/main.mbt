@@ -1216,10 +1216,12 @@ fn sign_matt_corallo_json() -> String {
 }
 
 ///|
+#warnings("-alert_vartime")
 fn main {
   let cli = @env.args()
   if cli.length() >= 3 &&
-    (cli[1] == "--core-verify-k1" || cli[1] == "--naive-verify-k1") {
+    (cli[1] == "--core-verify-k1" || cli[1] == "--naive-verify-k1" ||
+    cli[1] == "--portable-core-verify-k1") {
     let count = @string.parse_int(cli[2]) catch {
       _ => abort("invalid core verification count")
     }
@@ -1260,6 +1262,27 @@ fn main {
     }
     let r = @field.FnSecp256k1::from_be_bytes(r_bytes).unwrap()
     let s = @field.FnSecp256k1::from_be_bytes(s_bytes).unwrap()
+    if cli[1] == "--portable-core-verify-k1" {
+      let r_nz = r.to_nonzero().unwrap()
+      let s_nz = s.to_nonzero().unwrap()
+      let mut valid_portable = 0
+      for _i = 0; _i < count; _i = _i + 1 {
+        let z = @field.bits2int_mod_n_secp256k1(digest)
+        let w = s_nz.inv_public().to_fn()
+        let u1 = z.mul(w)
+        let u2 = r_nz.to_fn().mul(w)
+        let pt = @curve.verify_linear_comb_secp256k1(u1, u2, q)
+        match pt.to_affine() {
+          None => ()
+          Some(affine) =>
+            if @field.fp_to_fn_secp256k1(affine.x()) == r_nz.to_fn() {
+              valid_portable = valid_portable + 1
+            }
+        }
+      }
+      println(valid_portable.to_string())
+      return
+    }
     let mut valid = 0
     for _i = 0; _i < count; _i = _i + 1 {
       let ok = @ecdsa.verify_core_secp256k1(
